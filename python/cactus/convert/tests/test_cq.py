@@ -155,3 +155,39 @@ def test_pointwise_conv1d_int8_preserves_rank3_shape(tmp_path):
     assert scales_bytes == 3 * 2 * 2
     assert group_size == GROUP_SIZE
     assert num_groups == 2
+
+
+def test_quantize_hadamard_chunked_matches_unpadded_and_torch_bf16():
+    rng = np.random.default_rng(7)
+    arr = rng.standard_normal((2053, 200), dtype=np.float32)
+    scale = rng.uniform(0.5, 2.0, size=(200,)).astype(np.float32)
+    t_bf16 = torch.from_numpy(arr).to(torch.bfloat16)
+    for bits in (1, 2, 3, 4):
+        cq_np = quantize_hadamard(t_bf16.float().numpy(), bits=bits, input_scale=scale)
+        cq_bf16 = quantize_hadamard(t_bf16, bits=bits, input_scale=scale)
+        assert np.array_equal(cq_np.indices, cq_bf16.indices)
+        assert np.array_equal(cq_np.norms, cq_bf16.norms)
+        assert np.array_equal(cq_np.input_scale, cq_bf16.input_scale)
+
+
+def test_quantize_orthogonal_chunked_matches_torch_bf16():
+    rng = np.random.default_rng(11)
+    arr = rng.standard_normal((2051, 32), dtype=np.float32)
+    scale = rng.uniform(0.5, 2.0, size=(32,)).astype(np.float32)
+    t_bf16 = torch.from_numpy(arr).to(torch.bfloat16)
+    cq_np = quantize_orthogonal(t_bf16.float().numpy(), bits=4, input_scale=scale)
+    cq_bf16 = quantize_orthogonal(t_bf16, bits=4, input_scale=scale)
+    assert np.array_equal(cq_np.indices, cq_bf16.indices)
+    assert np.array_equal(cq_np.norms, cq_bf16.norms)
+    assert np.array_equal(cq_np.input_scale, cq_bf16.input_scale)
+
+
+def test_pack_indices_lsb_chunked_across_4096_boundary():
+    rng = np.random.default_rng(19)
+    n, k = 4101, 256
+    for bits in (1, 2, 3, 4):
+        idx = rng.integers(0, 1 << bits, size=(n, k), dtype=np.uint8)
+        packed = pack_indices_lsb(idx, 128, bits)
+        assert packed.shape == (n, k * bits // 8)
+        ref = np.vstack([pack_indices_lsb(idx[i : i + 1], 128, bits) for i in (0, 4095, 4096, 4100)])
+        assert np.array_equal(packed[[0, 4095, 4096, 4100]], ref)

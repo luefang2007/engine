@@ -126,14 +126,19 @@ def pack_indices_lsb(indices: np.ndarray, group_size: int, bits: int) -> np.ndar
     chunk = 8
     bytes_per_chunk = chunk * bits // 8
     chunks_per_group = group_size // chunk
-    grouped = indices.reshape(n, k // group_size, chunks_per_group, chunk).astype(np.uint64)
-    word = np.zeros(grouped.shape[:-1], dtype=np.uint64)
-    for i in range(chunk):
-        word |= grouped[..., i] << (i * bits)
-    out = np.zeros(word.shape + (bytes_per_chunk,), dtype=np.uint8)
-    for byte in range(bytes_per_chunk):
-        out[..., byte] = ((word >> (8 * byte)) & 0xFF).astype(np.uint8)
-    return out.reshape(n, k * bits // 8)
+    groups = k // group_size
+    out = np.empty((n, k * bits // 8), dtype=np.uint8)
+    for start in range(0, n, 4096):
+        stop = min(start + 4096, n)
+        grouped = indices[start:stop].reshape(stop - start, groups, chunks_per_group, chunk).astype(np.uint64)
+        word = np.zeros(grouped.shape[:-1], dtype=np.uint64)
+        for i in range(chunk):
+            word |= grouped[..., i] << (i * bits)
+        packed = np.empty(word.shape + (bytes_per_chunk,), dtype=np.uint8)
+        for byte in range(bytes_per_chunk):
+            packed[..., byte] = ((word >> (8 * byte)) & 0xFF).astype(np.uint8)
+        out[start:stop] = packed.reshape(stop - start, -1)
+    return out
 
 
 def pack_indices_interleaved_4row_4bit(indices: np.ndarray, group_size: int) -> np.ndarray:
@@ -219,6 +224,16 @@ def _as_numpy_fp32(weight) -> np.ndarray:
     return np.asarray(weight, dtype=np.float32)
 
 
+def _slice_rows_fp32(weight, start: int, stop: int) -> np.ndarray:
+    if torch is not None and isinstance(weight, torch.Tensor):
+        return weight[start:stop].detach().to(device="cpu", dtype=torch.float32).numpy()
+    return np.asarray(weight[start:stop], dtype=np.float32)
+
+
+def _codebook_bounds(codebook: np.ndarray) -> np.ndarray:
+    return (codebook[:-1].astype(np.float64) + codebook[1:].astype(np.float64)) * 0.5
+
+
 def _prepare_input_scale(input_scale: np.ndarray | None, k: int) -> np.ndarray:
     if input_scale is None:
         return np.ones(k, dtype=np.float32)
@@ -250,22 +265,20 @@ def quantize_hadamard(
     seed: int = 1234,
     input_scale: np.ndarray | None = None,
 ) -> CQTensor:
-    w = _as_numpy_fp32(weight)
-    if w.ndim != 2:
-        raise ValueError(f"hadamard CQ requires a 2D tensor, got {w.shape}")
-    n, k = w.shape
-    original_k = k
-    if k % GROUP_SIZE != 0:
-        pad = GROUP_SIZE - (k % GROUP_SIZE)
-        w = np.pad(w, ((0, 0), (0, pad)), mode="constant")
-        k = w.shape[1]
+    if not isinstance(weight, np.ndarray) and not (torch is not None and isinstance(weight, torch.Tensor)):
+        weight = _as_numpy_fp32(weight)
+    if weight.ndim != 2:
+        raise ValueError(f"hadamard CQ requires a 2D tensor, got {tuple(weight.shape)}")
+    n, original_k = int(weight.shape[0]), int(weight.shape[1])
+    pad = (GROUP_SIZE - (original_k % GROUP_SIZE)) % GROUP_SIZE
+    k = original_k + pad
     input_scale = _prepare_input_scale(input_scale, k)
-    work = w * input_scale[None, :]
     rot = make_hadamard_matrix(GROUP_SIZE, seed)
     codebook = make_codebook(GROUP_SIZE, bits)
+    bounds = _codebook_bounds(codebook)
     groups = k // GROUP_SIZE
-    indices = np.zeros((n, k), dtype=np.uint8)
-    norms = np.zeros((n, groups), dtype=np.float16)
+    indices = np.empty((n, k), dtype=np.uint8)
+    norms = np.empty((n, groups), dtype=np.float16)
     h_inv = None
     if use_gptq and hessian is not None:
         try:
@@ -280,35 +293,58 @@ def quantize_hadamard(
                 h_inv = np.linalg.inv(h)
         except Exception:
             h_inv = None
-    for g in range(groups):
-        start, stop = g * GROUP_SIZE, (g + 1) * GROUP_SIZE
-        group = work[:, start:stop]
-        row_norms = np.linalg.norm(group, axis=1).clip(min=1e-8).astype(np.float32)
-        rotated = (group / row_norms[:, None]) @ rot
-        idx = np.abs(rotated[..., None] - codebook[None, None, :]).argmin(axis=-1).astype(np.uint8)
-        recon = (codebook[idx] @ rot.T) * row_norms[:, None]
-        indices[:, start:stop] = idx
-        norms[:, g] = row_norms.astype(np.float16)
-        _gptq_correct_group(work, recon, h_inv, start, stop)
+    if h_inv is not None:
+        w = _as_numpy_fp32(weight)
+        if pad:
+            w = np.pad(w, ((0, 0), (0, pad)), mode="constant")
+        work = w * input_scale[None, :]
+        for g in range(groups):
+            start, stop = g * GROUP_SIZE, (g + 1) * GROUP_SIZE
+            group = work[:, start:stop]
+            row_norms = np.linalg.norm(group, axis=1).clip(min=1e-8).astype(np.float32)
+            rotated = (group / row_norms[:, None]) @ rot
+            idx = np.searchsorted(bounds, rotated, side="left").astype(np.uint8)
+            recon = (codebook[idx] @ rot.T) * row_norms[:, None]
+            indices[:, start:stop] = idx
+            norms[:, g] = row_norms.astype(np.float16)
+            _gptq_correct_group(work, recon, h_inv, start, stop)
+    else:
+        for row_start in range(0, n, 1024):
+            row_stop = min(row_start + 1024, n)
+            chunk = _slice_rows_fp32(weight, row_start, row_stop)
+            if pad:
+                chunk = np.pad(chunk, ((0, 0), (0, pad)), mode="constant")
+            chunk = chunk * input_scale[None, :]
+            for g in range(groups):
+                start, stop = g * GROUP_SIZE, (g + 1) * GROUP_SIZE
+                group = chunk[:, start:stop]
+                row_norms = np.linalg.norm(group, axis=1).clip(min=1e-8).astype(np.float32)
+                rotated = (group / row_norms[:, None]) @ rot
+                indices[row_start:row_stop, start:stop] = np.searchsorted(bounds, rotated, side="left").astype(np.uint8)
+                norms[row_start:row_stop, g] = row_norms.astype(np.float16)
     return CQTensor(indices=indices, norms=norms, input_scale=input_scale.astype(np.float16), bits=bits, gptq_used=bool(use_gptq and h_inv is not None))
 
 
 def quantize_orthogonal(weight, bits: int = 4, seed: int = 1234, input_scale: np.ndarray | None = None) -> CQTensor:
-    w = _as_numpy_fp32(weight)
-    if w.ndim != 2:
-        raise ValueError(f"orthogonal CQ requires a 2D tensor, got {w.shape}")
-    n, k = w.shape
+    if not isinstance(weight, np.ndarray) and not (torch is not None and isinstance(weight, torch.Tensor)):
+        weight = _as_numpy_fp32(weight)
+    if weight.ndim != 2:
+        raise ValueError(f"orthogonal CQ requires a 2D tensor, got {tuple(weight.shape)}")
+    n, k = int(weight.shape[0]), int(weight.shape[1])
     input_scale = _prepare_input_scale(input_scale, k)
-    work = w * input_scale[None, :]
     rot = make_orthogonal_rotation(k, seed)
     codebook = make_codebook(k, bits)
-    norms = np.linalg.norm(work, axis=1).clip(min=1e-8).astype(np.float32)
-    indices = np.zeros((n, k), dtype=np.uint8)
+    bounds = _codebook_bounds(codebook)
+    norms = np.empty((n, 1), dtype=np.float16)
+    indices = np.empty((n, k), dtype=np.uint8)
     for start in range(0, n, 1024):
         stop = min(start + 1024, n)
-        rotated = (work[start:stop] / norms[start:stop, None]) @ rot
-        indices[start:stop] = np.abs(rotated[..., None] - codebook[None, None, :]).argmin(axis=-1).astype(np.uint8)
-    return CQTensor(indices=indices, norms=norms.astype(np.float16).reshape(n, 1), input_scale=input_scale.astype(np.float16), bits=bits, group_size=k, rotation_family="orthogonal")
+        chunk = _slice_rows_fp32(weight, start, stop) * input_scale[None, :]
+        row_norms = np.linalg.norm(chunk, axis=1).clip(min=1e-8).astype(np.float32)
+        rotated = (chunk / row_norms[:, None]) @ rot
+        indices[start:stop] = np.searchsorted(bounds, rotated, side="left").astype(np.uint8)
+        norms[start:stop, 0] = row_norms.astype(np.float16)
+    return CQTensor(indices=indices, norms=norms, input_scale=input_scale.astype(np.float16), bits=bits, group_size=k, rotation_family="orthogonal")
 
 
 _EMBEDDING_TENSOR_STEMS = frozenset({
