@@ -239,9 +239,31 @@ inline std::string get_json_string_value(const std::string& json, size_t pos) {
     return "";
 }
 
-inline std::string format_parameters(const std::string& properties_json, const std::string& /*required_json*/) {
-    static const std::set<std::string> standard_keys = {"description", "type", "properties", "required", "nullable"};
+inline std::string format_required_items(const std::string& required_json) {
+    std::string items;
+    size_t pos = 0;
+    skip_whitespace(required_json, pos);
+    if (pos >= required_json.length() || required_json[pos] != '[') return items;
+    pos++;
+    bool first = true;
+    while (pos < required_json.length()) {
+        skip_whitespace(required_json, pos);
+        if (pos >= required_json.length() || required_json[pos] == ']') break;
+        if (required_json[pos] == ',') { pos++; continue; }
+        if (required_json[pos] == '"') {
+            pos++;
+            std::string item = extract_json_string(required_json, pos);
+            if (!first) items += ",";
+            first = false;
+            items += escape(item);
+        } else {
+            break;
+        }
+    }
+    return items;
+}
 
+inline std::string format_parameters(const std::string& properties_json, const std::string&) {
     size_t pos = 0;
     auto properties = parse_json_object_raw(properties_json, pos);
 
@@ -249,8 +271,6 @@ inline std::string format_parameters(const std::string& properties_json, const s
     bool first = true;
 
     for (const auto& [key, value_json] : properties) {
-        if (standard_keys.count(key)) continue;
-
         if (!first) result += ",";
         first = false;
 
@@ -258,10 +278,16 @@ inline std::string format_parameters(const std::string& properties_json, const s
         auto prop_obj = parse_json_object_raw(value_json, prop_pos);
 
         result += key + ":{";
+        bool field_first = true;
+        auto append_field = [&](const std::string& field) {
+            if (!field_first) result += ",";
+            field_first = false;
+            result += field;
+        };
 
         if (prop_obj.count("description")) {
             std::string desc = get_json_string_value(prop_obj["description"], 0);
-            result += "description:" + escape(desc);
+            append_field("description:" + escape(desc));
         }
 
         std::string type_val;
@@ -273,7 +299,7 @@ inline std::string format_parameters(const std::string& properties_json, const s
             if (prop_obj.count("enum")) {
                 size_t enum_pos = 0;
                 std::string enum_formatted = format_argument(prop_obj["enum"], enum_pos, true);
-                result += ",enum:" + enum_formatted;
+                append_field("enum:" + enum_formatted);
             }
         } else if (to_upper(type_val) == "OBJECT") {
             if (prop_obj.count("properties")) {
@@ -281,41 +307,23 @@ inline std::string format_parameters(const std::string& properties_json, const s
                 if (prop_obj.count("required")) {
                     nested_required = prop_obj["required"];
                 }
-                result += ",properties:{" + format_parameters(prop_obj["properties"], nested_required) + "}";
+                append_field("properties:{" + format_parameters(prop_obj["properties"], nested_required) + "}");
             }
             if (prop_obj.count("required")) {
-                std::string req_items;
-                size_t req_pos = 0;
-                skip_whitespace(prop_obj["required"], req_pos);
-                if (req_pos < prop_obj["required"].length() && prop_obj["required"][req_pos] == '[') {
-                    req_pos++;
-                    bool req_first = true;
-                    while (req_pos < prop_obj["required"].length()) {
-                        skip_whitespace(prop_obj["required"], req_pos);
-                        if (prop_obj["required"][req_pos] == ']') break;
-                        if (prop_obj["required"][req_pos] == ',') { req_pos++; continue; }
-                        if (prop_obj["required"][req_pos] == '"') {
-                            req_pos++;
-                            std::string req_item = extract_json_string(prop_obj["required"], req_pos);
-                            if (!req_first) req_items += ",";
-                            req_first = false;
-                            req_items += escape(req_item);
-                        }
-                    }
-                }
+                std::string req_items = format_required_items(prop_obj["required"]);
                 if (!req_items.empty()) {
-                    result += ",required:[" + req_items + "]";
+                    append_field("required:[" + req_items + "]");
                 }
             }
         } else if (to_upper(type_val) == "ARRAY") {
             if (prop_obj.count("items")) {
-                result += ",items:{";
+                std::string items_str = "items:{";
                 size_t items_pos = 0;
                 auto items_obj = parse_json_object_raw(prop_obj["items"], items_pos);
                 bool items_first = true;
 
                 for (const auto& [item_key, item_value] : items_obj) {
-                    if (!items_first) result += ",";
+                    if (!items_first) items_str += ",";
                     items_first = false;
 
                     if (item_key == "properties") {
@@ -323,42 +331,24 @@ inline std::string format_parameters(const std::string& properties_json, const s
                         if (items_obj.count("required")) {
                             items_required = items_obj["required"];
                         }
-                        result += "properties:{" + format_parameters(item_value, items_required) + "}";
+                        items_str += "properties:{" + format_parameters(item_value, items_required) + "}";
                     } else if (item_key == "required") {
-                        result += "required:[";
-                        size_t req_pos = 0;
-                        skip_whitespace(item_value, req_pos);
-                        if (req_pos < item_value.length() && item_value[req_pos] == '[') {
-                            req_pos++;
-                            bool req_first = true;
-                            while (req_pos < item_value.length()) {
-                                skip_whitespace(item_value, req_pos);
-                                if (item_value[req_pos] == ']') break;
-                                if (item_value[req_pos] == ',') { req_pos++; continue; }
-                                if (item_value[req_pos] == '"') {
-                                    req_pos++;
-                                    std::string req_item = extract_json_string(item_value, req_pos);
-                                    if (!req_first) result += ",";
-                                    req_first = false;
-                                    result += escape(req_item);
-                                }
-                            }
-                        }
-                        result += "]";
+                        items_str += "required:[" + format_required_items(item_value) + "]";
                     } else if (item_key == "type") {
                         std::string item_type = get_json_string_value(item_value, 0);
-                        result += "type:" + escape(to_upper(item_type));
+                        items_str += "type:" + escape(to_upper(item_type));
                     } else {
                         size_t val_pos = 0;
-                        result += item_key + ":" + format_argument(item_value, val_pos, true);
+                        items_str += item_key + ":" + format_argument(item_value, val_pos, true);
                     }
                 }
-                result += "}";
+                items_str += "}";
+                append_field(items_str);
             }
         }
 
         if (!type_val.empty()) {
-            result += ",type:" + escape(to_upper(type_val));
+            append_field("type:" + escape(to_upper(type_val)));
         }
 
         result += "}";
@@ -378,43 +368,31 @@ inline std::string format_function_declaration(const std::string& name,
 
         size_t pos = 0;
         auto params = parse_json_object_raw(params_json, pos);
+        bool param_first = true;
+        auto append_param = [&](const std::string& field) {
+            if (!param_first) result += ",";
+            param_first = false;
+            result += field;
+        };
 
         if (params.count("properties")) {
             std::string required_json;
             if (params.count("required")) {
                 required_json = params["required"];
             }
-            result += "properties:{" + format_parameters(params["properties"], required_json) + "}";
+            append_param("properties:{" + format_parameters(params["properties"], required_json) + "}");
         }
 
         if (params.count("required")) {
-            std::string req_items;
-            size_t req_pos = 0;
-            skip_whitespace(params["required"], req_pos);
-            if (req_pos < params["required"].length() && params["required"][req_pos] == '[') {
-                req_pos++;
-                bool first = true;
-                while (req_pos < params["required"].length()) {
-                    skip_whitespace(params["required"], req_pos);
-                    if (params["required"][req_pos] == ']') break;
-                    if (params["required"][req_pos] == ',') { req_pos++; continue; }
-                    if (params["required"][req_pos] == '"') {
-                        req_pos++;
-                        std::string item = extract_json_string(params["required"], req_pos);
-                        if (!first) req_items += ",";
-                        first = false;
-                        req_items += escape(item);
-                    }
-                }
-            }
+            std::string req_items = format_required_items(params["required"]);
             if (!req_items.empty()) {
-                result += ",required:[" + req_items + "]";
+                append_param("required:[" + req_items + "]");
             }
         }
 
         if (params.count("type")) {
             std::string type_val = get_json_string_value(params["type"], 0);
-            result += ",type:" + escape(to_upper(type_val));
+            append_param("type:" + escape(to_upper(type_val)));
         }
 
         result += "}";
