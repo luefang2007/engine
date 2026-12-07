@@ -472,13 +472,41 @@ inline std::string unescape(const std::string& s) {
     return result;
 }
 
-inline std::string to_json_value(const std::string& v) {
-    if (v == "true" || v == "false" || v == "null") return v;
-    if (!v.empty()) {
-        char* end = nullptr;
-        std::strtod(v.c_str(), &end);
-        if (end == v.c_str() + v.size()) return v;
+inline bool is_valid_json_number(const std::string& s) {
+    size_t i = 0;
+    const size_t n = s.size();
+    if (i < n && s[i] == '-') i++;
+    if (i >= n) return false;
+    if (s[i] == '0') {
+        i++;
+    } else if (s[i] >= '1' && s[i] <= '9') {
+        while (i < n && s[i] >= '0' && s[i] <= '9') i++;
+    } else {
+        return false;
     }
+    if (i < n && s[i] == '.') {
+        i++;
+        if (i >= n || s[i] < '0' || s[i] > '9') return false;
+        while (i < n && s[i] >= '0' && s[i] <= '9') i++;
+    }
+    if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        if (i < n && (s[i] == '+' || s[i] == '-')) i++;
+        if (i >= n || s[i] < '0' || s[i] > '9') return false;
+        while (i < n && s[i] >= '0' && s[i] <= '9') i++;
+    }
+    return i == n;
+}
+
+inline std::string array_inner(const std::string& arr) {
+    if (arr.empty() || arr[0] != '[') return arr;
+    size_t len = arr.size() - 1;
+    if (len > 0 && arr.back() == ']') len--;
+    return arr.substr(1, len);
+}
+
+inline std::string to_json_value(const std::string& v) {
+    if (v == "true" || v == "false" || v == "null" || is_valid_json_number(v)) return v;
     return "\"" + escape_json_string(v) + "\"";
 }
 
@@ -675,12 +703,8 @@ inline std::string read_raw_value(const std::string& s, size_t& pos,
 
     std::string trimmed = raw;
     while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.back()))) trimmed.pop_back();
-    bool scalar = !want_string && (trimmed == "true" || trimmed == "false" || trimmed == "null");
-    if (!want_string && !scalar && !trimmed.empty()) {
-        char* ep = nullptr;
-        std::strtod(trimmed.c_str(), &ep);
-        scalar = (ep == trimmed.c_str() + trimmed.size());
-    }
+    bool scalar = !want_string &&
+                  (trimmed == "true" || trimmed == "false" || trimmed == "null" || is_valid_json_number(trimmed));
     return scalar ? trimmed : ("\"" + escape_json_string(raw) + "\"");
 }
 
@@ -701,7 +725,7 @@ inline std::string parse_array_items(const std::string& inner) {
             out += args_to_json(read_balanced(inner, pos, '{', '}'));
         } else if (inner[pos] == '[') {
             std::string nested = read_balanced(inner, pos, '[', ']');
-            out += parse_array_items(nested.substr(1, nested.size() - 2));
+            out += parse_array_items(array_inner(nested));
         } else {
             out += read_raw_value(inner, pos, {}, false);
         }
@@ -745,7 +769,7 @@ inline std::string args_to_json(const std::string& args_content,
                 value = args_to_json(read_balanced(args_content, pos, '{', '}'));
             } else if (!want_string && args_content[pos] == '[') {
                 std::string arr = read_balanced(args_content, pos, '[', ']');
-                value = parse_array_items(arr.substr(1, arr.size() - 2));
+                value = parse_array_items(array_inner(arr));
             } else {
                 value = read_raw_value(args_content, pos, known_keys, want_string);
             }
