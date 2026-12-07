@@ -180,7 +180,8 @@ def copy_config_files(src_root: Path, out_dir: Path) -> list[str]:
 
 
 def read_header(path: Path) -> CactusHeader:
-    raw = path.read_bytes()[:HEADER_SIZE]
+    with path.open("rb") as f:
+        raw = f.read(HEADER_SIZE)
     if len(raw) != HEADER_SIZE:
         raise ValueError(f"{path}: too small for cactus header")
     if raw[:4] != CACTUS_MAGIC:
@@ -201,11 +202,27 @@ def read_header(path: Path) -> CactusHeader:
 
 
 def unpack_lsb_values(packed: np.ndarray, count: int, bits: int) -> np.ndarray:
-    raw_bits = np.unpackbits(packed.astype(np.uint8, copy=False), bitorder="little")[: count * bits]
-    raw_bits = raw_bits.reshape(count, bits)
-    out = np.zeros(count, dtype=np.uint8)
+    arr = np.ascontiguousarray(packed, dtype=np.uint8)
+    batch_shape = arr.shape[:-1]
+    if bits == 4 and count % 2 == 0:
+        p = arr[..., : count // 2]
+        out = np.empty((*batch_shape, count), dtype=np.uint8)
+        out[..., 0::2] = p & 0x0F
+        out[..., 1::2] = (p >> 4) & 0x0F
+        return out
+    if bits == 2 and count % 4 == 0:
+        p = arr[..., : count // 4]
+        out = np.empty((*batch_shape, count), dtype=np.uint8)
+        for i in range(4):
+            out[..., i::4] = (p >> (2 * i)) & 0x03
+        return out
+    if bits == 1 and count % 8 == 0:
+        return np.unpackbits(arr, axis=-1, bitorder="little")[..., :count]
+    raw_bits = np.unpackbits(arr, axis=-1, bitorder="little")[..., : count * bits]
+    raw_bits = raw_bits.reshape(*batch_shape, count, bits)
+    out = np.zeros((*batch_shape, count), dtype=np.uint8)
     for bit in range(bits):
-        out |= raw_bits[:, bit].astype(np.uint8) << bit
+        out |= raw_bits[..., bit] << np.uint8(bit)
     return out
 
 
@@ -345,7 +362,7 @@ def dequantize_cq_file(path: Path, header: CactusHeader, out_dtype: torch.dtype,
             if interleaved:
                 idx_np = packed_indices[start:end]
             else:
-                idx_np = np.stack([unpack_lsb_values(row, k, bits) for row in packed_rows[start:end]])
+                idx_np = unpack_lsb_values(packed_rows[start:end], k, bits)
             idx = torch.from_numpy(idx_np.astype(np.int64, copy=False))
             recon = (codebook[idx] @ rt) * norms[start:end].float().unsqueeze(1)
             out[start:end] = (recon / scale).to(out_dtype)
@@ -428,10 +445,7 @@ def dequantize_cq_file(path: Path, header: CactusHeader, out_dtype: torch.dtype,
     packed_groups = packed.reshape(n, header.num_groups, packed_group_bytes)
     for start in range(0, n, row_batch_size):
         end = min(start + row_batch_size, n)
-        idx_np = np.empty((end - start, header.num_groups, header.group_size), dtype=np.uint8)
-        for row_i, row_groups in enumerate(packed_groups[start:end]):
-            for group_i, group in enumerate(row_groups):
-                idx_np[row_i, group_i] = unpack_lsb_values(group, header.group_size, bits)
+        idx_np = unpack_lsb_values(packed_groups[start:end], header.group_size, bits)
         idx = torch.from_numpy(idx_np.astype(np.int64, copy=False))
         recon = (codebook[idx] @ rt) * norms[start:end].float().unsqueeze(-1)
         out[start:end] = (recon.reshape(end - start, k) / scale).to(out_dtype)
