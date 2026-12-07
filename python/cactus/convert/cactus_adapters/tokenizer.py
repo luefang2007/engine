@@ -204,7 +204,7 @@ def convert_hf_tokenizer(tokenizer, output_dir, token=None, model_id=None, label
         try:
             import shutil
             merges_file = hf_hub_download(repo_id=tokenizer.name_or_path, filename="merges.txt", token=token)
-            shutil.copy2(merges_file, merges_output)
+            shutil.copyfile(merges_file, merges_output)
             merges_written = True
         except Exception:
             pass

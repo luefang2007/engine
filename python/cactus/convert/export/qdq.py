@@ -174,7 +174,10 @@ def copy_config_files(src_root: Path, out_dir: Path) -> list[str]:
             rel = path.relative_to(src_root)
             target = out_dir / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
+            if path.resolve() != target.resolve():
+                if target.exists():
+                    target.unlink()
+                shutil.copyfile(path, target)
             copied.append(str(rel))
     return sorted(set(copied))
 

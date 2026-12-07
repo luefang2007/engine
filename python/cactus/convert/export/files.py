@@ -95,7 +95,12 @@ def copy_runtime_files(
     for name in TOKENIZER_FILES:
         src = src_dir / name
         if src.exists():
-            shutil.copy2(src, out_dir / name)
+            dst = out_dir / name
+            if src.resolve() == dst.resolve():
+                continue
+            if dst.exists():
+                dst.unlink()
+            shutil.copyfile(src, dst)
 
 
 def write_config_txt(config: dict, out_dir: Path) -> None:
