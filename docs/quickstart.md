@@ -56,14 +56,14 @@ Install Cactus and run your first on-device AI completion.
 
     ```bash
     brew install cmake
-    git clone https://github.com/cactus-compute/cactus && cd cactus && source ./setup && cactus build --python
+    git clone https://github.com/cactus-compute/engine && cd engine && source ./setup && cactus build --python
     ```
 
-    **From Source (Linux):**
+    **From Source (Linux ARM64):**
 
     ```bash
     sudo apt-get install python3.12 python3.12-venv python3-pip cmake build-essential libcurl4-openssl-dev
-    git clone https://github.com/cactus-compute/cactus && cd cactus && source ./setup && cactus build --python
+    git clone https://github.com/cactus-compute/engine && cd engine && source ./setup && cactus build --python
     ```
 
 === "C++"
@@ -74,7 +74,7 @@ Install Cactus and run your first on-device AI completion.
     #include <cactus_engine.h>
     ```
 
-    See the [Cactus repository](https://github.com/cactus-compute/cactus) for CMake build instructions.
+    See the [Cactus Engine repository](https://github.com/cactus-compute/engine) for CMake build instructions.
 
 ---
 

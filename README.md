@@ -139,7 +139,7 @@ N/B: With 1k-context prefill and decode for 100 runs on M5 Max
 - `LFM2.5-VL-1.6B` = 289toks/sec
 - `Qwen3-1.7B` = 155toks/sec
 - `LFM2.5-VL-450m` = 472toks/sec, image encodes in 43ms
-- `LFM22.5-VL-230m` = 555toks/sec
+- `LFM2.5-VL-230m` = 555toks/sec
 
 ## Output Quality
 
@@ -207,7 +207,7 @@ cactus run Cactus-Compute/needle [--tools my_tools.json]  # OpenAI function-call
 │   build-essential libcurl4-openssl-dev                                         │
 │                                                                                │
 │ Step 1: clone and setup                                                        │
-│ git clone https://github.com/cactus-compute/cactus && cd cactus                │
+│ git clone https://github.com/cactus-compute/engine && cd engine                │
 │ source ./setup                                                                 │
 │                                                                                │
 │ Step 2: use the commands                                                       │
@@ -328,13 +328,13 @@ If you use Cactus in your research, please cite it as follows:
 **N/B:** Scroll all the way up and click the shields link for resources!
 
 [docs-shield]: https://img.shields.io/badge/Docs-555?style=for-the-badge&logo=readthedocs&logoColor=white
-[docs-url]: https://cactus-compute.github.io/cactus/
+[docs-url]: https://docs.cactuscompute.com/
 
 [website-shield]: https://img.shields.io/badge/Website-555?style=for-the-badge&logo=safari&logoColor=white
 [website-url]: https://cactuscompute.com/
 
 [github-shield]: https://img.shields.io/badge/GitHub-555?style=for-the-badge&logo=github&logoColor=white
-[github-url]: https://github.com/cactus-compute/cactus
+[github-url]: https://github.com/cactus-compute/engine
 
 [hf-shield]: https://img.shields.io/badge/HuggingFace-555?style=for-the-badge&logo=huggingface&logoColor=white
 [hf-url]: https://huggingface.co/Cactus-Compute
