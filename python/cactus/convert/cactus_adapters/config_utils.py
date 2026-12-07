@@ -30,7 +30,7 @@ def detect_model_type(cfg, config, output_dir=None):
 
     if model_type_str in {'nomic_bert', 'nomic-bert'} or 'nomic' in model_type_str:
         return 'nomic'
-    if 'gemma4' in model_type_str or 'tinyllama' in model_type_str:
+    if 'gemma4' in model_type_str or 'gemma-4' in model_type_str or 'tinyllama' in model_type_str:
         return 'gemma4'
     elif 'gemma3n' in model_type_str:
         return 'gemma3n'

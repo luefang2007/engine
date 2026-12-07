@@ -328,3 +328,23 @@ def test_nomic_router_stays_fp16():
     adapter = adapter_for_family("nomic")
     match = adapter.name_tensor("encoder.layers.1.mlp.router.layer.weight", torch.empty(8, 768), 12)
     assert adapter.policy(match, (8, 768), 4).precision == "FP16"
+
+
+def test_gemma4_text_only_and_hybrid_detection_and_pli_policy():
+    assert detect_family({"model_type": "gemma-4-e2b-it-hybrid"}, "auto") == "gemma4"
+
+    pli = cactus_name_for_tensor("model.embed_tokens_per_layer.weight", "gemma4", 35)
+    assert pli.recognized is True
+    assert pli.output_name == "embed_tokens_per_layer.weights"
+    p = policy_for_tensor(pli, (262144, 8960), 2, "gemma4")
+    assert p.precision == "CQ2"
+    assert p.bits == 2
+    assert p.rotation == "hadamard"
+
+    proj = cactus_name_for_tensor("model.per_layer_model_projection.weight", "gemma4", 35)
+    assert proj.recognized is True
+    assert proj.output_name == "per_layer_model_proj.weights"
+
+    norm = cactus_name_for_tensor("model.per_layer_projection_norm.weight", "gemma4", 35)
+    assert norm.recognized is True
+    assert norm.output_name == "per_layer_proj_norm.weights"

@@ -62,7 +62,7 @@ def policy_for_tensor(match: NameMatch, shape: tuple[int, ...], user_bits: int, 
             "fallback", "FP16", None, component, False, "none",
             f"input width is not aligned to CQ group size {GROUP_SIZE}",
         )
-    if family == "gemma4" and name == "model.language_model.embed_tokens_per_layer.weight":
+    if family == "gemma4" and name.endswith("embed_tokens_per_layer.weight"):
         return TensorPolicy("convert", f"CQ{user_bits}", user_bits, component, False, "hadamard")
     if family == "gemma4" and component in {"audio", "vision"}:
         return TensorPolicy("fallback", "FP16", None, component, False, "none", "gemma4 media tower accuracy")
