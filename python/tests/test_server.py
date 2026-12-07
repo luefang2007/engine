@@ -270,3 +270,116 @@ def test_model_manager_does_not_evict_active_slots(tmp_path: Path, monkeypatch) 
 
     asyncio.run(run())
     assert len(destroyed) == 1
+
+
+def _tiny_png_data_uri() -> str:
+    import base64
+    from io import BytesIO
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (2, 2), color=(255, 0, 0)).save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def test_chat_completion_cleans_up_base64_image_temp_files(tmp_path: Path, monkeypatch) -> None:
+    app = _app(tmp_path, monkeypatch)
+    seen_paths: list[Path] = []
+    local_img = tmp_path / "local.png"
+    from PIL import Image
+    Image.new("RGB", (2, 2), color=(0, 255, 0)).save(local_img, format="PNG")
+
+    def fake_complete(handle, messages, options, tools, callback):
+        for p in messages[0]["images"]:
+            seen_paths.append(Path(p))
+            assert Path(p).exists()
+        return {"success": True, "response": "ok", "function_calls": [], "prefill_tokens": 1, "decode_tokens": 1}
+
+    monkeypatch.setattr(server, "cactus_complete", fake_complete)
+    monkeypatch.setattr(server, "cactus_reset", lambda handle: None)
+
+    with TestClient(app) as client:
+        res = client.post("/v1/chat/completions", json={
+            "model": "llm",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "describe"},
+                    {"type": "image_url", "image_url": {"url": _tiny_png_data_uri()}},
+                    {"type": "image_url", "image_url": {"url": str(local_img)}},
+                ],
+            }],
+        })
+
+    assert res.status_code == 200
+    assert len(seen_paths) == 2
+    assert not seen_paths[0].exists()
+    assert local_img.exists()
+
+
+def test_streaming_chat_emits_error_on_engine_failure_and_cleans_up_temp_image(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    app = _app(tmp_path, monkeypatch)
+    seen_paths: list[Path] = []
+
+    def fake_complete(handle, messages, options, tools, callback):
+        for p in messages[0]["images"]:
+            seen_paths.append(Path(p))
+            assert Path(p).exists()
+        return {"success": False, "error": "context length exceeded"}
+
+    monkeypatch.setattr(server, "cactus_complete", fake_complete)
+    monkeypatch.setattr(server, "cactus_reset", lambda handle: None)
+
+    with TestClient(app) as client:
+        res = client.post("/v1/chat/completions", json={
+            "model": "llm",
+            "stream": True,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": _tiny_png_data_uri()}},
+                ],
+            }],
+        })
+
+    assert res.status_code == 200
+    events = [
+        json.loads(line[6:])
+        for line in res.text.splitlines()
+        if line.startswith("data: ") and line != "data: [DONE]"
+    ]
+    assert any("error" in ev and "context length exceeded" in ev["error"]["message"] for ev in events)
+    assert len(seen_paths) == 1
+    assert not seen_paths[0].exists()
+
+
+def test_streaming_chat_computes_total_tokens_when_omitted(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    app = _app(tmp_path, monkeypatch)
+
+    def fake_complete(handle, messages, options, tools, callback):
+        if callback:
+            callback("hi", 1)
+        return {"success": True, "response": "hi", "function_calls": [], "prefill_tokens": 7, "decode_tokens": 3}
+
+    monkeypatch.setattr(server, "cactus_complete", fake_complete)
+    monkeypatch.setattr(server, "cactus_reset", lambda handle: None)
+
+    with TestClient(app) as client:
+        res = client.post("/v1/chat/completions", json={
+            "model": "llm",
+            "stream": True,
+            "messages": [{"role": "user", "content": "hi"}],
+        })
+
+    assert res.status_code == 200
+    events = [
+        json.loads(line[6:])
+        for line in res.text.splitlines()
+        if line.startswith("data: ") and line != "data: [DONE]"
+    ]
+    usage_events = [ev for ev in events if "usage" in ev]
+    assert usage_events[-1]["usage"] == {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
