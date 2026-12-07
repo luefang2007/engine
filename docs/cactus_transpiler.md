@@ -515,4 +515,4 @@ runtime can re-lower from saved IR instead of requiring a full re-transpile.
 - [Cactus Engine API](/docs/cactus_engine.md) — C API for inference
 - [Cactus Graph API](/docs/cactus_graph.md) — Computation graph reference
 - [Fine-tuning Guide](/docs/finetuning.md) — Train LoRA fine-tunes and deploy to mobile
-- [Transpiler source](https://github.com/cactus-compute/cactus/tree/main/python/cactus/transpile) — Full implementation
+- [Transpiler source](https://github.com/cactus-compute/engine/tree/main/python/cactus/transpile) — Full implementation

@@ -1,7 +1,7 @@
 # cactus-code
 
 The terminal coding agent behind `cactus code` — an interactive AI assistant
-for a local [Cactus](https://github.com/cactus-compute/cactus) server.
+for a local [Cactus](https://github.com/cactus-compute/engine) server.
 
 ## Credits
 

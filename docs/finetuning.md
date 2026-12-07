@@ -49,7 +49,7 @@ model.push_to_hub("username/my-lora-adapter")
 ### 2. Setup Cactus
 
 ```bash
-git clone https://github.com/cactus-compute/cactus && cd cactus && source ./setup
+git clone https://github.com/cactus-compute/engine && cd engine && source ./setup
 ```
 <img src="../assets/setup.png" alt="Logo" style="border-radius: 30px; width: 70%;">
 
@@ -185,8 +185,8 @@ this way you can test before fully building out your apps.
 ## Resources
 
 - Supported Base Models: `Qwen3, Qwen3.5, Gemma3, LFM2, LFM2.5`
-- Full API reference: [Cactus Engine](https://github.com/cactus-compute/cactus/blob/main/docs/cactus_engine.md)
-- Learn more and report bugs: [Cactus](https://github.com/cactus-compute/cactus/tree/main)
+- Full API reference: [Cactus Engine](https://github.com/cactus-compute/engine/blob/main/docs/cactus_engine.md)
+- Learn more and report bugs: [Cactus Engine](https://github.com/cactus-compute/engine/tree/main)
 
 ## See Also
 

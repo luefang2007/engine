@@ -8,7 +8,7 @@ keywords: ["versioning", "compatibility", "model weights", "HuggingFace", "Cactu
 
 Some Cactus releases change the internal weight format. When this happens, cached weights from an older version will not load with a newer runtime and must be re-downloaded.
 
-Breaking weight changes are called out in the [release notes](https://github.com/cactus-compute/cactus/releases).
+Breaking weight changes are called out in the [release notes](https://github.com/cactus-compute/engine/releases).
 
 ## How Versioning Works
 
