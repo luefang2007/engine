@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from dataclasses import field
 import re
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import numpy as np
 import torch
@@ -13,8 +13,8 @@ import torch
 from cactus.transpile.capture_pytorch import capture_model
 from cactus.transpile.canonicalize.cleanup import canonicalize_exported_graph
 from cactus.transpile.graph_ir import IRGraph
-from cactus.transpile.lower import TranspiledGraph
-from cactus.transpile.lower import transpile_preoptimized_ir
+if TYPE_CHECKING:
+    from cactus.transpile.lower import TranspiledGraph
 from cactus.transpile.optimize_graph import FusionConfig
 from cactus.transpile.optimize_graph import optimize_graph
 from cactus.transpile.optimize_graph import precompute_rope_tables
@@ -121,6 +121,7 @@ def capture_component_spec(
             mask = [False] * len(v.shape)
             mask[axis] = True
             v.meta["dynamic_dims"] = tuple(mask)
+    from cactus.transpile.lower import transpile_preoptimized_ir
     transpiled_graph = transpile_preoptimized_ir(lowered_ir)
     if len(spec.output_keys) != len(transpiled_graph.outputs):
         raise ValueError(
