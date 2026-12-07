@@ -6,6 +6,7 @@ import struct
 from pathlib import Path
 
 _PROBE_MODEL = "gemma-4-e2b-it"
+_PROBE_MODELS = frozenset({"gemma-4-e2b-it", "gemma-4-e2b-it-hybrid"})
 _PROBE_MAGIC = b"CHP10P6\0"
 _PROBE_FORMAT = "cactus_handoff_probe_v10p6"
 _PROBE_LAYER = 28
@@ -28,7 +29,7 @@ def export_handoff_probe(output_dir: str | Path, model_id: str) -> bool:
     """Write handoff_probe.bin into output_dir; returns False for models without a probe."""
     from ..cli.download import get_model_dir_name
 
-    if get_model_dir_name(model_id) != _PROBE_MODEL:
+    if get_model_dir_name(model_id) not in _PROBE_MODELS:
         return False
 
     probe_path = Path(__file__).resolve().parent / "assets" / _PROBE_MODEL / "probe.pt"
