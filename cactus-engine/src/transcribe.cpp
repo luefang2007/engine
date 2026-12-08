@@ -456,13 +456,13 @@ int cactus_transcribe(
                 handoff_reason = "disabled (auth failed earlier)";
             }
 
-            if (cloud_eligible && handle->model->has_handoff_probe_rollout()) {
+            if (handle->model->has_handoff_probe_rollout()) {
                 float p_wrong = handle->model->handoff_probe_wrong_probability();
                 if (std::isfinite(p_wrong)) {
                     confidence = std::max(0.0f, std::min(1.0f, 1.0f - p_wrong));
                     CACTUS_LOG_DEBUG("cloud_handoff", "Parakeet handoff probe p_wrong="
                         << p_wrong << " confidence=" << confidence);
-                    if (confidence < threshold) {
+                    if (cloud_eligible && confidence < threshold) {
                         CACTUS_LOG_WARN("cloud_handoff", "Cloud transcription handoff triggered: p_wrong="
                             << p_wrong << " confidence=" << confidence << " threshold=" << threshold);
                         std::vector<int16_t> pcm16(handoff_audio_samples.size());

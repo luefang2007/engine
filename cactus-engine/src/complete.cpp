@@ -1110,7 +1110,7 @@ int cactus_complete(
             trim_stop_suffix(generated_tokens, stop_token_sequences, prompt.options.include_stop_sequences);
         }
 
-        if (defer_local_stream_until_probe) {
+        if (handle->model->has_handoff_probe()) {
             confidence = entropy.mean_confidence();
             if (handle->model->has_handoff_probe_rollout()) {
                 float wrong_probability = handle->model->handoff_probe_wrong_probability();
