@@ -1,5 +1,6 @@
 #include <iostream>
 #include <string>
+#include <vector>
 #include "picojson.h"
 #include "../src/gemma_tools.h"
 
@@ -48,10 +49,46 @@ int main() {
                   gemma::args_to_json("{items:[[1, 2"),
                   R"({"items":[[1,2]]})");
 
+    {
+        std::string resp = "<|tool_call>call:get_weather{zip:02138}<tool_call|>";
+        std::vector<std::string> calls;
+        gemma::parse_function_calls(resp, calls);
+        check_json_eq("e2e_zip_code_quoted",
+                      calls.empty() ? "" : calls[0],
+                      R"({"name":"get_weather","arguments":{"zip":"02138"}})");
+    }
+
+    {
+        std::string resp = "<|tool_call>call:send_sms{phone:+14155551234,text:<|\x22|>Hi<|\x22|>}<tool_call|>";
+        std::vector<std::string> calls;
+        gemma::parse_function_calls(resp, calls);
+        check_json_eq("e2e_phone_plus_quoted",
+                      calls.empty() ? "" : calls[0],
+                      R"({"name":"send_sms","arguments":{"phone":"+14155551234","text":"Hi"}})");
+    }
+
+    {
+        std::string resp = "<|tool_call>call:delete_files{ids:[101, 102";
+        std::vector<std::string> calls;
+        gemma::parse_function_calls(resp, calls);
+        check_json_eq("e2e_truncated_array_terminates",
+                      calls.empty() ? "" : calls[0],
+                      R"({"name":"delete_files","arguments":{"ids":[101,102]}})");
+    }
+
+    {
+        std::string resp = "<|tool_call>call:delete_files{ids:[";
+        std::vector<std::string> calls;
+        gemma::parse_function_calls(resp, calls);
+        check_json_eq("e2e_truncated_empty_array_terminates",
+                      calls.empty() ? "" : calls[0],
+                      R"({"name":"delete_files","arguments":{"ids":[]}})");
+    }
+
     if (failures > 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;
     }
-    std::cout << "ALL 6 CHECKS PASSED\n";
+    std::cout << "ALL 10 CHECKS PASSED\n";
     return 0;
 }

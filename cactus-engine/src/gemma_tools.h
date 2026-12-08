@@ -714,7 +714,7 @@ inline std::string parse_array_items(const std::string& inner) {
     bool first = true;
     while (pos < inner.size()) {
         while (pos < inner.size() && (std::isspace(static_cast<unsigned char>(inner[pos])) || inner[pos] == ',')) pos++;
-        if (pos >= inner.size()) break;
+        if (pos >= inner.size() || inner[pos] == '}') break;
         if (!first) out += ",";
         first = false;
 
