@@ -313,7 +313,14 @@ def _decodable_image(source: Any) -> bool:
         return False
 
 
-def _materialize_image(url: str) -> str | None:
+def _cleanup_paths(paths: list[Path] | None) -> None:
+    if not paths:
+        return
+    for path in paths:
+        path.unlink(missing_ok=True)
+
+
+def _materialize_image(url: str, temp_files: list[Path] | None = None) -> str | None:
     if not isinstance(url, str) or not url:
         return None
     if url.startswith("data:"):
@@ -332,6 +339,8 @@ def _materialize_image(url: str) -> str | None:
         fd, path = tempfile.mkstemp(suffix=ext, prefix="cactus_img_")
         with os.fdopen(fd, "wb") as fh:
             fh.write(raw)
+        if temp_files is not None:
+            temp_files.append(Path(path))
         return path
     if url.startswith("file://"):
         url = url[len("file://"):]
@@ -340,7 +349,7 @@ def _materialize_image(url: str) -> str | None:
     return None
 
 
-def _flatten_message(msg: ChatMessage) -> dict[str, Any]:
+def _flatten_message(msg: ChatMessage, temp_files: list[Path] | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"role": msg.role}
     if isinstance(msg.content, list):
         parts = []
@@ -351,7 +360,7 @@ def _flatten_message(msg: ChatMessage) -> dict[str, Any]:
             elif isinstance(part, dict) and part.get("type") == "image_url":
                 raw = part.get("image_url")
                 url = raw.get("url") if isinstance(raw, dict) else (raw if isinstance(raw, str) else part.get("url"))
-                resolved = _materialize_image(url) if isinstance(url, str) else None
+                resolved = _materialize_image(url, temp_files) if isinstance(url, str) else None
                 if resolved:
                     images.append(resolved)
             elif isinstance(part, str):
@@ -589,7 +598,7 @@ def _event(data: dict[str, Any]) -> str:
     return f"data: {json.dumps(data)}\n\n"
 
 
-async def _stream_completion(manager: ModelManager, req: ChatRequest, request_id: str, messages, options, tools):
+async def _stream_completion(manager: ModelManager, req: ChatRequest, request_id: str, messages, options, tools, temp_files: list[Path] | None = None):
     queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
     loop = asyncio.get_running_loop()
 
@@ -611,6 +620,7 @@ async def _stream_completion(manager: ModelManager, req: ChatRequest, request_id
             LOGGER.exception("Streaming completion failed")
             error = exc
         finally:
+            _cleanup_paths(temp_files)
             loop.call_soon_threadsafe(queue.put_nowait, ("done", (result, error)))
 
     task = asyncio.create_task(run_inference())
@@ -776,34 +786,40 @@ def create_app(
         info = reg.require(req.model)
         if info.model_type not in LLM_MODEL_TYPES:
             raise HTTPException(status_code=400, detail=f"Model '{req.model}' is not an LLM model")
-        messages = [_flatten_message(m) for m in req.messages]
-        tools, force_tools = _translate_tools(req.tools, req.tool_choice)
-        options = _chat_options(req)
-        if "max_tokens" not in options:
-            options["max_tokens"] = info.context_length if info.context_length > 0 else 8192
-        state = request.app.state
-        if not state.auto_handoff:
-            options["auto_handoff"] = False
-        if state.confidence_threshold is not None:
-            options["confidence_threshold"] = state.confidence_threshold
-        if state.cloud_timeout_ms is not None:
-            options["cloud_timeout_ms"] = state.cloud_timeout_ms
-        if force_tools:
-            options["force_tools"] = True
-        request_id = f"chatcmpl-{uuid.uuid4().hex[:29]}"
-        mgr: ModelManager = request.app.state.manager
-        if req.stream:
-            return StreamingResponse(
-                _stream_completion(mgr, req, request_id, messages, options or None, tools),
-                media_type="text/event-stream",
-            )
-        async with mgr.acquire(req.model) as slot:
-            async with slot.lock:
-                cactus_reset(slot.handle)
-                result = await asyncio.get_running_loop().run_in_executor(
-                    None,
-                    lambda: cactus_complete(slot.handle, messages, options or None, tools, None),
+        temp_files: list[Path] = []
+        try:
+            messages = [_flatten_message(m, temp_files) for m in req.messages]
+            tools, force_tools = _translate_tools(req.tools, req.tool_choice)
+            options = _chat_options(req)
+            if "max_tokens" not in options:
+                options["max_tokens"] = info.context_length if info.context_length > 0 else 8192
+            state = request.app.state
+            if not state.auto_handoff:
+                options["auto_handoff"] = False
+            if state.confidence_threshold is not None:
+                options["confidence_threshold"] = state.confidence_threshold
+            if state.cloud_timeout_ms is not None:
+                options["cloud_timeout_ms"] = state.cloud_timeout_ms
+            if force_tools:
+                options["force_tools"] = True
+            request_id = f"chatcmpl-{uuid.uuid4().hex[:29]}"
+            mgr: ModelManager = request.app.state.manager
+            if req.stream:
+                stream_temps = temp_files
+                temp_files = []
+                return StreamingResponse(
+                    _stream_completion(mgr, req, request_id, messages, options or None, tools, stream_temps),
+                    media_type="text/event-stream",
                 )
+            async with mgr.acquire(req.model) as slot:
+                async with slot.lock:
+                    cactus_reset(slot.handle)
+                    result = await asyncio.get_running_loop().run_in_executor(
+                        None,
+                        lambda: cactus_complete(slot.handle, messages, options or None, tools, None),
+                    )
+        finally:
+            _cleanup_paths(temp_files)
         if not result.get("success", False):
             raise HTTPException(status_code=500, detail=result.get("error") or "completion failed")
         return _build_chat_response(result, req.model, request_id)

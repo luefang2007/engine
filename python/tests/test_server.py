@@ -270,3 +270,78 @@ def test_model_manager_does_not_evict_active_slots(tmp_path: Path, monkeypatch) 
 
     asyncio.run(run())
     assert len(destroyed) == 1
+
+
+def _tiny_png_data_uri() -> str:
+    import base64
+    from io import BytesIO
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (2, 2), color=(255, 0, 0)).save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def test_chat_completion_cleans_up_base64_image_temp_files(tmp_path: Path, monkeypatch) -> None:
+    app = _app(tmp_path, monkeypatch)
+    seen_paths: list[Path] = []
+    local_img = tmp_path / "local.png"
+    from PIL import Image
+    Image.new("RGB", (2, 2), color=(0, 255, 0)).save(local_img, format="PNG")
+
+    def fake_complete(handle, messages, options, tools, callback):
+        for p in messages[0]["images"]:
+            seen_paths.append(Path(p))
+            assert Path(p).exists()
+        return {"success": True, "response": "ok", "function_calls": [], "prefill_tokens": 1, "decode_tokens": 1}
+
+    monkeypatch.setattr(server, "cactus_complete", fake_complete)
+    monkeypatch.setattr(server, "cactus_reset", lambda handle: None)
+
+    with TestClient(app) as client:
+        res = client.post("/v1/chat/completions", json={
+            "model": "llm",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "describe"},
+                    {"type": "image_url", "image_url": {"url": _tiny_png_data_uri()}},
+                    {"type": "image_url", "image_url": {"url": str(local_img)}},
+                ],
+            }],
+        })
+
+    assert res.status_code == 200
+    assert len(seen_paths) == 2
+    assert not seen_paths[0].exists()
+    assert local_img.exists()
+
+
+def test_streaming_chat_cleans_up_base64_image_temp_files(tmp_path: Path, monkeypatch) -> None:
+    app = _app(tmp_path, monkeypatch)
+    seen_paths: list[Path] = []
+
+    def fake_complete(handle, messages, options, tools, callback):
+        for p in messages[0]["images"]:
+            seen_paths.append(Path(p))
+            assert Path(p).exists()
+        return {"success": True, "response": "ok", "function_calls": [], "prefill_tokens": 1, "decode_tokens": 1, "total_tokens": 2}
+
+    monkeypatch.setattr(server, "cactus_complete", fake_complete)
+    monkeypatch.setattr(server, "cactus_reset", lambda handle: None)
+
+    with TestClient(app) as client:
+        res = client.post("/v1/chat/completions", json={
+            "model": "llm",
+            "stream": True,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": _tiny_png_data_uri()}},
+                ],
+            }],
+        })
+
+    assert res.status_code == 200
+    assert len(seen_paths) == 1
+    assert not seen_paths[0].exists()
