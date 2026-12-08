@@ -270,3 +270,40 @@ def test_model_manager_does_not_evict_active_slots(tmp_path: Path, monkeypatch) 
 
     asyncio.run(run())
     assert len(destroyed) == 1
+
+
+def test_streaming_chat_emits_error_on_engine_failure(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    app = _app(tmp_path, monkeypatch)
+
+    def fake_complete(handle, messages, options, tools, callback):
+        return {
+            "success": False,
+            "error": "context length exceeded",
+            "cloud_handoff": False,
+            "response": None,
+            "function_calls": [],
+            "confidence": None,
+            "prefill_tokens": 0,
+            "decode_tokens": 0,
+            "total_tokens": 0,
+        }
+
+    monkeypatch.setattr(server, "cactus_complete", fake_complete)
+    monkeypatch.setattr(server, "cactus_reset", lambda handle: None)
+
+    with TestClient(app) as client:
+        res = client.post("/v1/chat/completions", json={
+            "model": "llm",
+            "stream": True,
+            "messages": [{"role": "user", "content": "hi"}],
+        })
+
+    assert res.status_code == 200
+    events = [
+        json.loads(line[6:])
+        for line in res.text.splitlines()
+        if line.startswith("data: ") and line != "data: [DONE]"
+    ]
+    assert any("error" in ev and "context length exceeded" in ev["error"]["message"] for ev in events)

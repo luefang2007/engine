@@ -662,6 +662,8 @@ async def _stream_completion(manager: ModelManager, req: ChatRequest, request_id
         yield event
 
     await task
+    if error is None and not (result or {}).get("success", False):
+        error = RuntimeError((result or {}).get("error") or "completion failed")
     if error is not None:
         # OpenAI streaming spec embeds errors in a `data:` line with an `error`
         # object; clients (openai-python, vercel ai) parse `event:` lines as
